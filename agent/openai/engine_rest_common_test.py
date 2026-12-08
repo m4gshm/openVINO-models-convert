@@ -205,7 +205,7 @@ class FakeOVController(BaseOVController):
                          handler_config=TokenHandlerConfig(), generate_opts=GenerateOpts(),
                          stop_signal=threading.Event())
 
-    def chunk_generator(self, prompt, generation_config, token_handler, media):
+    def chunk_generator(self, prompt, generation_config, token_handler, media, stats=None):
         """Emit no chunks: the wrapper is under test, not generation."""
         return []
 
@@ -220,7 +220,7 @@ class LoopRetryingController(FakeOVController):
         self.prompts: list[tuple[str, float]] = []
         self.samples: list[bool] = []
 
-    def chunk_generator(self, prompt, generation_config, token_handler, media):
+    def chunk_generator(self, prompt, generation_config, token_handler, media, stats=None):
         """Emit a loop-cancelled stream twice, then a normal one."""
         self.attempts += 1
         self.prompts.append((prompt, generation_config.temperature))
@@ -243,7 +243,7 @@ class AlwaysLoopingController(LoopRetryingController):
         self.generate_opts = self.generate_opts.model_copy(update={"do_sample": do_sample})
         self.frequencies: list[float | None] = []
 
-    def chunk_generator(self, prompt, generation_config, token_handler, media):
+    def chunk_generator(self, prompt, generation_config, token_handler, media, stats=None):
         """Emit a loop-cancelled stream on every attempt."""
         self.attempts += 1
         self.prompts.append((prompt, generation_config.temperature))

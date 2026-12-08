@@ -8,9 +8,10 @@
   "top_p": 0.95,
   "top_k": 20,
   "min_p": 0.0,
-  "repetition_penalty": 1.0,
-  "presence_penalty": 0.0,
+  "repetition_penalty": 1.1,
+  "presence_penalty": 0.2,
   "do_sample": false,
   "num_return_sequences": 1,
-  "num_assistant_tokens": 5
+  "num_assistant_tokens": 7,
+  "max_ngram_size": 0
 }

@@ -20,6 +20,7 @@ from agent.openai import get_default_generate_opts, GenerateOpts, get_default_sc
 from agent.openai.engine_rest_cb import ContinuousBatchingController
 from agent.openai.engine_rest_common import ControllerConfig
 from agent.openai.engine_rest_vlm import VlmController
+from agent.openai import session_registry
 from agent.openvino.model_config import default_pipe_of, detect_parser_type, or_default_pipe, \
     parser_type_of, read_model_config
 from agent.common.cli import enum_value, enum_values
@@ -203,6 +204,7 @@ def setup_logging(args, model_name: str) -> None:
     logs_dir = f"./logs/{model_name}/{datetime.now().strftime("%Y-%m-%d_%H-%M-%S")}"
     log.info("logs dir %s", logs_dir)
     logging.config.dictConfig(logging_config(logs_dir))
+    session_registry.configure(logs_dir)
     log.info("server starting with arguments application arguments: %s", args)
 
 

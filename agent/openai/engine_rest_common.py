@@ -1,4 +1,5 @@
 """Shared plumbing of the REST engines: config, request preparation, generation config and streaming."""
+# pylint: disable=too-many-lines  # single REST module shared by the chat, completions and Ollama APIs
 import asyncio
 import logging
 import threading
@@ -6,11 +7,13 @@ import time
 import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
+from functools import partial
 from typing import Any, Callable, Literal, Iterable, Iterator
 
 from fastapi.exceptions import RequestValidationError
 from openai.types import CompletionUsage
+from openai.types.completion_usage import PromptTokensDetails
 from openai.types.chat import ChatCompletionChunk, ChatCompletion
 from openai.types.chat.chat_completion_chunk import ChoiceDeltaToolCall, Choice
 from openvino_genai import ChatHistory
@@ -47,6 +50,8 @@ from agent.openai.interrupt import InterruptRegistry
 from agent.openai.middleware_checkpoint import is_middleware_checkpoint, new_middleware_call_id, \
     checkpoint_answer
 from agent.openai.models_api import ModelsListResponse, ModelObject
+from agent.openai import session_registry
+from agent.openai.session_registry import Session
 from agent.parser import Parser
 from agent.preprocess.prompt_escape import PromptEscaper, MEDIA_TAGS_ONLY
 from agent.preprocess.tool_call import PreprocessToolCall
@@ -155,13 +160,83 @@ def is_stream_request(body: completions_api.CompletionRequest | ChatCompletionRe
 
 
 async def new_http_response_chat(stream: bool,
-                                 chunk_generator: Iterable[ChatCompletionChunk]) -> StreamingResponse | ChatCompletion:
+                                 chunk_generator: Iterable[ChatCompletionChunk],
+                                 session: Session | None = None) -> StreamingResponse | ChatCompletion:
     """Wrap chunks into an SSE streaming or aggregated chat completion response."""
+    if session:
+        chunk_generator = recorded_chunks(chunk_generator, session)
     if stream:
         return StreamingResponse(stream_generator(chunk_generator), media_type="text/event-stream")
     # Aggregate off the event loop: pumping the inference generator here stalls the loop, and the
     # per-token is_disconnected() check (0.5s timeout) then throttles every token of the generation.
     return await asyncio.to_thread(new_chat_completion_union, chunk_generator)
+
+
+def _estimate_cached(session: Session, stats: dict) -> int | None:
+    """Estimate the cached prefix by the previous request's prompt size.
+
+    Used when the pipeline reports no cache metric (openvino_genai <= 2026.4.x): the dialog
+    grows by extension only, so the previous prompt is the cached prefix.
+    """
+    if not session.last_prompt_tokens:
+        return None
+    return min(session.last_prompt_tokens,
+               stats.get("prefill_tokens") or session.last_prompt_tokens)
+
+
+def recorded_chunks(chunk_generator: Iterable[ChatCompletionChunk],
+                    session: Session) -> Iterable[ChatCompletionChunk]:
+    """Capture the answer (text, reasoning and tool calls) of the turn for dialog.log."""
+    content: list[str] = []
+    reasoning: list[str] = []
+    tool_calls: list[ChoiceDeltaToolCall] = []
+    stats: dict = {}
+    try:
+        began = time.monotonic()
+        for chunk in chunk_generator:
+            if "started" not in stats:
+                stats["started"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                stats["prefill"] = time.monotonic() - began
+            usage = chunk.usage
+            if usage:
+                _capture_usage(usage, session, stats)
+            for choice in chunk.choices:
+                delta_content = getattr(choice.delta, "content", None)
+                if delta_content:
+                    content.append(delta_content)
+                delta_reasoning = getattr(choice.delta, "reasoning_content", None)
+                if delta_reasoning:
+                    reasoning.append(delta_reasoning)
+                if choice.delta.tool_calls:
+                    tool_calls.extend(choice.delta.tool_calls)
+            yield chunk
+    finally:
+        if "started" in stats:
+            stats["generation"] = time.monotonic() - began - stats["prefill"]
+        estimate = _estimate_cached(session, stats) if stats.get("cached_tokens") is None else None
+        if estimate is not None:
+            stats["cached_tokens"], stats["cached_estimated"] = estimate, True
+        if stats.get("prefill_tokens"):
+            session.last_prompt_tokens = stats["prefill_tokens"]
+        session_registry.log_answer(session, "".join(content), "".join(reasoning),
+                                    tool_calls=tool_calls, **stats)
+
+
+def _capture_usage(usage: CompletionUsage, session: Session, stats: dict) -> None:
+    """Record the token counts of the usage chunk; estimate the cache hit when unreported."""
+    # cached prefix tokens are included in prompt_tokens: the cache only speeds the prefill up
+    stats["tokens"] = usage.completion_tokens or stats.get("tokens")
+    stats["prefill_tokens"] = usage.prompt_tokens or stats.get("prefill_tokens")
+    details = usage.prompt_tokens_details
+    cached = details.cached_tokens if details else None
+    if cached is not None:
+        stats["cached_tokens"] = cached
+        return
+    estimate = _estimate_cached(session, stats) if stats.get("cached_tokens") is None else None
+    if estimate is not None:
+        # report the estimate to the client too: prompt_tokens_details is where it is read from
+        stats["cached_tokens"], stats["cached_estimated"] = estimate, True
+        usage.prompt_tokens_details = PromptTokensDetails(cached_tokens=estimate)
 
 
 async def new_http_response_completions(stream: bool,
@@ -374,7 +449,6 @@ class BaseController(ABC):  # pylint: disable=too-many-instance-attributes  # de
         self.handler_config = handler_config
         self.config = config
         # self.tokenizer = tokenizer
-        self.log_inference_prompt = logging.getLogger(inference.log.name + ".prompt")
         self.log_inference_token_metrics = logging.getLogger(inference.log.name + ".token_metrics")
         self.log_inference = inference.log
         self.closed = threading.Event()
@@ -486,6 +560,23 @@ class BaseController(ABC):  # pylint: disable=too-many-instance-attributes  # de
         messages = body.messages
         log.info("inbound history messages %s", len(messages))
 
+        resolved = session_registry.resolve(messages)
+        session = None
+        if resolved:
+            session, is_new = resolved
+            log.info("client session: %s (%s)", session.dir_name, "new" if is_new else "continued")
+            tokenizer = getattr(self, "tokenizer", None)
+            if tokenizer is not None:
+                session_registry.set_token_counter(partial(get_tokens_size, tokenizer))
+            session_registry.log_new_messages(session, messages)
+            await session_registry.log_request_body(request)
+        else:
+            log.debug("client session: undefined, logging to the run folder")
+
+        return await self._chat_checked(body, request, messages, stream, session)
+
+    async def _chat_checked(self, body: ChatCompletionRequest, request: Request, messages,
+                            stream: bool, session: Session | None):
         last_message = messages[-1] if messages else None
         if last_message:
             if is_middleware_checkpoint(last_message) \
@@ -497,7 +588,7 @@ class BaseController(ABC):  # pylint: disable=too-many-instance-attributes  # de
 
         invalid_response = self.validate_messages(body)
         return (await new_http_response_chat(stream, [invalid_response])) if invalid_response \
-            else await self.handle_chat_completion(body, request)
+            else await self.handle_chat_completion(body, request, session)
 
     @abstractmethod
     async def chat_chunks(self, body: ChatCompletionRequest,
@@ -509,10 +600,11 @@ class BaseController(ABC):  # pylint: disable=too-many-instance-attributes  # de
         """
 
     async def handle_chat_completion(self, body: ChatCompletionRequest,
-                                     request: Request) -> StreamingResponse | ChatCompletion:
+                                     request: Request,
+                                     session: Session | None = None) -> StreamingResponse | ChatCompletion:
         """Run a chat completion request and wrap its chunks into an HTTP response."""
         chunks = await self.chat_chunks(body, request)
-        return await new_http_response_chat(is_stream_request(body), chunks)
+        return await new_http_response_chat(is_stream_request(body), chunks, session)
 
     @abstractmethod
     async def completions(self, body: completions_api.CompletionRequest, request: Request):
@@ -581,6 +673,7 @@ class BaseOVController(BaseController):
         user_context.messages = messages
         user_context.model_architectures = self.config.model_architectures
 
+        # pylint: disable-next=too-many-locals  # pre-existing retry closure, borderline at 16/15
         def generate_with_loop_retries() -> Iterable[ChatCompletionChunk]:
             # shortcut: usage counts only the tokens of the last attempt; the exact per-attempt
             # metrics stay in the log. Upgrade if clients start reconciling the numbers.
@@ -623,8 +716,10 @@ class BaseOVController(BaseController):
                                                        supported_functions=function_parameters)
                 held = None
                 attempt_text = ""
+                stats: dict = {}
                 for chunk in self.chunk_generator(prompt=prompt, generation_config=generation_config,
-                                                  token_handler=token_handler, media=prepared.media):
+                                                  token_handler=token_handler, media=prepared.media,
+                                                  stats=stats):
                     # the finish chunk closes the attempt: hold it back until we know whether the
                     # looped generation is retried — the retry must not finish the whole stream
                     if any(choice.finish_reason for choice in chunk.choices):
@@ -641,6 +736,7 @@ class BaseOVController(BaseController):
                     # counting penalty and the appended prompt nudge; sampling ones raise the temperature
                     yield from exhausted_loop_chunks(body, token_handler.processor.loop_errors, held)
                     yield new_usage_chunk(prompt_tokens=prompt_tokens_amount,
+                                          cached_tokens=stats.get("cached_tokens"),
                                           completion_tokens=token_handler.processor.token_counter,
                                           model=self.config.model_name or "")
                     return
@@ -710,7 +806,6 @@ class BaseOVController(BaseController):
                                                     add_generation_prompt=True,
                                                     extra_context=extra_context,
                                                     chat_template=self.config.chat_template)
-        self.log_inference_prompt.debug(prompt)
         return prompt
 
     def log_inference_start(self, prompt_tokens_amount: int, generation_config: GenerationConfig,
@@ -757,7 +852,7 @@ class BaseOVController(BaseController):
 
     @abstractmethod
     def chunk_generator(self, prompt: str, generation_config: GenerationConfig, token_handler: TokenHandler,
-                        media: MediaInputs) -> Iterable[ChatCompletionChunk]:
+                        media: MediaInputs, stats: dict | None = None) -> Iterable[ChatCompletionChunk]:
         """Run generation for the prepared prompt and stream chat completion chunks.
 
         Args:
@@ -765,6 +860,7 @@ class BaseOVController(BaseController):
             generation_config: generation parameters of this call.
             token_handler: streaming token handler of the response.
             media: decoded image/video/audio inputs referenced by the prompt tags.
+            stats: optional dict the engine may fill with pipeline facts (e.g. cached_tokens).
         """
 
     async def completions(self, body: completions_api.CompletionRequest, request: Request):
@@ -772,8 +868,6 @@ class BaseOVController(BaseController):
         # a raw prompt is the client's own template, so special tokens are intended there,
         # but no media is attached to it and a media tag would only fail generation
         prompt = MEDIA_TAGS_ONLY.escape(body.prompt or "")
-
-        self.log_inference_prompt.debug(prompt)
 
         # in the interrupt mode a new request stops the running one, so the device is
         # freed for the fresh request instead of being shared by two generations

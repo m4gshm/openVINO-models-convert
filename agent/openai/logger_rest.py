@@ -36,7 +36,8 @@ class LoggingRoute(APIRoute):
 
                         res_body_str = chunk_bytes.decode("utf-8", errors="ignore")
 
-                        log_http.debug("<-- outbound body chunk %s", res_body_str)
+                        # SSE chunks end with \n\n; strip them so each log record stays one line
+                        log_http.debug("<-- outbound body chunk %s", res_body_str.strip())
                         yield chunk
 
                 response.body_iterator = re_iterator()

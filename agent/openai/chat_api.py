@@ -7,6 +7,7 @@ from typing import Literal
 import openai
 from beartype import beartype
 from openai.types import CompletionUsage
+from openai.types.completion_usage import PromptTokensDetails
 from openai.types.chat import ChatCompletion, ChatCompletionChunk, ChatCompletionMessage
 from openai.types.chat.chat_completion_chunk import ChoiceDelta, ChoiceDeltaToolCall, ChoiceDeltaToolCallFunction
 from openai.types.chat.chat_completion_message_tool_call import ChatCompletionMessageFunctionToolCall, \
@@ -78,15 +79,18 @@ def new_chat_completion_chunk(  # pylint: disable=too-many-arguments,too-many-po
 
 @beartype
 def new_usage_chunk(prompt_tokens: int, completion_tokens: int, response_id: str | None = None,
-                    model: str = "") -> ChatCompletionChunk:
+                    model: str = "", cached_tokens: int | None = None) -> ChatCompletionChunk:
     """Build the final streaming chunk that carries only the token usage."""
     if not response_id:
         response_id = str(uuid.uuid4())
+    details = (PromptTokensDetails(cached_tokens=cached_tokens)
+               if cached_tokens is not None else None)
     return ChatCompletionChunk(object=CHAT_COMPLETION_CHUNK, id=response_id, created=int(time.perf_counter()),
                                model=model, choices=[],
                                usage=CompletionUsage(prompt_tokens=prompt_tokens,
                                                      completion_tokens=completion_tokens,
-                                                     total_tokens=prompt_tokens + completion_tokens))
+                                                     total_tokens=prompt_tokens + completion_tokens,
+                                                     prompt_tokens_details=details))
 
 
 @beartype

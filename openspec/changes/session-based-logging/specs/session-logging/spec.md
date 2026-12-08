@@ -1,54 +1,84 @@
 # Spec Delta
 
-## Purpose
-
-Группировка логов сервера по клиентским сессиям: все записи, относящиеся к одному диалогу клиента, попадают в отдельную папку с полным логом диалога, чтобы диалог можно было восстановить и читать целиком.
-
 ## ADDED Requirements
 
-### Requirement: Определение клиентской сессии
-Система SHALL определять клиентскую сессию входящего chat-запроса по истории сообщений: запрос, чьи messages совпадают по префиксу с уже виденной историей известной сессии, MUST относиться к этой сессии. Запрос с историей, не совпадающей ни с одной известной сессией, MUST открывать новую сессию. Определение применяется ко всем chat-запросам с непустой историей сообщений независимо от клиента.
+### Requirement: Client session detection
+The system SHALL determine the client session of an inbound chat request from its message history: a request whose messages share a prefix with the already seen history of a known session MUST belong to that session. A request whose history matches no known session MUST open a new session. Detection applies to every chat request with a non-empty message history, regardless of client.
 
-#### Scenario: Продолжение диалога
-- **WHEN** приходит запрос, чья история messages расширяет историю уже известной сессии
-- **THEN** запрос относится к этой сессии
+#### Scenario: Continuing a dialog
+- **WHEN** a request's message history extends the history of a known session
+- **THEN** the request belongs to that session
 
-#### Scenario: Новый диалог
-- **WHEN** приходит запрос с историей, не совпадающей по префиксу ни с одной известной сессией
-- **THEN** открывается новая сессия
+#### Scenario: New dialog
+- **WHEN** a request's history shares no prefix with any known session
+- **THEN** a new session is opened
 
-### Requirement: Папка логов сессии
-Когда сессия определена, все логи запроса MUST писаться в папку сессии `logs/<model>/<timestamp-запуска>/sessions/<YYYY-MM-DD_HH-MM-SS>_<session-id>/`, где дата-время — момент первого сообщения сессии. Когда сессия не определена, логи MUST писаться в папку запуска как раньше.
+### Requirement: Session log file
+When a session is determined, it keeps a single dialog log at `logs/<model>/<run-timestamp>/sessions/<YYYY-MM-DD_HH-MM-SS>_<session-id>.log`, where the date-time is the moment of the session's first message. The rest of the request logs (http log, application log) still go to the shared files of the run folder. When no session is determined, logs MUST go to the run folder as before.
 
-#### Scenario: Первое сообщение сессии
-- **WHEN** для запроса открыта новая сессия
-- **THEN** создаётся папка сессии, имя которой начинается с даты и времени этого (первого) запроса
+#### Scenario: First message of a session
+- **WHEN** a new session is opened for a request
+- **THEN** a session file is created whose name starts with that (first) request's date and time
 
-#### Scenario: Все логи внутри папки сессии
-- **WHEN** запрос относится к определённой сессии
-- **THEN** его http-лог, лог сгенерированного вывода и application-лог пишутся в файлы внутри папки этой сессии
+#### Scenario: Dialog is written to the session file
+- **WHEN** a request belongs to a determined session
+- **THEN** its inbound messages and the generated answer are appended to that session file
 
-### Requirement: Единый лог диалога
-Для каждой определённой сессии система MUST вести `dialog.log` — единый последовательный лог диалога, содержащий входящие сообщения и сгенерированные ответы в порядке их появления. Повторно присылаемая в каждом запросе старая часть истории MUST логироваться только один раз: при обработке запроса в dialog.log дописываются только новые сообщения, которых там ещё нет.
+#### Scenario: Run logs are not duplicated into the session
+- **WHEN** a request belongs to a determined session
+- **THEN** its http log and application log are written only to the shared run-folder files, not to the session file
 
-#### Scenario: Инкрементальная запись входящих
-- **WHEN** приходит запрос, чья история содержит сообщения, уже записанные в dialog.log сессии
-- **THEN** в dialog.log дописываются только новые (ещё не записанные) сообщения
+### Requirement: Single dialog log
+For every determined session the system MUST keep a single sequential dialog log containing inbound messages and generated answers in the order they appeared. The old part of the history repeated by every request MUST be logged only once: when handling a request, only messages not yet in the log are appended.
 
-#### Scenario: Ответ попадает в диалог
-- **WHEN** генерация ответа для запроса сессии завершена
-- **THEN** сгенерированный текст дописан в dialog.log сессии после входящих сообщений
+#### Scenario: Incremental inbound writing
+- **WHEN** a request's history contains messages already written to the session log
+- **THEN** only the new (not yet written) messages are appended
 
-### Requirement: prompt.log упраздняется
-Система MUST прекратить запись prompt.log (полные повторяющиеся промпты каждого запроса). Роль файла с входящими сообщениями берёт dialog.log из предыдущего требования.
+#### Scenario: Answer lands in the dialog
+- **WHEN** answer generation for a session request completes
+- **THEN** the generated text is appended to the session log after the inbound messages
 
-#### Scenario: prompt.log не создаётся
-- **WHEN** сервер обрабатывает запросы
-- **THEN** новый prompt.log не создаётся и не наполняется
+#### Scenario: Model reasoning lands in the dialog
+- **WHEN** the model produced reasoning content along with the answer
+- **THEN** the reasoning is appended to the session log in a `[thinking]...[/thinking]` block before the answer text
 
-### Requirement: Fallback-логирование без сессии
-Система MUST логировать как раньше (в общие файлы папки запуска, без папки сессии) всё, к чему определение сессии неприменимо: запросы без истории сообщений (text completions, Ollama generate), логи вне обработки запросов (запуск, загрузка модели, фоновые события), запросы с пустой историей, а также chat-запросы, чью историю сопоставить не удалось. Существующее поведение при этом не меняется.
+#### Scenario: Model tool call lands in the dialog
+- **WHEN** the model ended its turn with a tool call
+- **THEN** the call's name and arguments are appended to the session log in a `[tool_calls]...[/tool_calls]` block
 
-#### Scenario: Неопределённая сессия
-- **WHEN** запрос не удалось отнести к сессии
-- **THEN** его логи попадают в общие файлы папки запуска, как до введения сессий
+### Requirement: Dialog record format
+Every record in the session log MUST start with a directional header that tells inbound from outbound, like the http log: inbound messages are marked `-->`, generated answers `<--`. An inbound header MUST contain the message number within the dialog, the moment it was recorded and the message's token count; tool messages MUST also show the tool call id. A generated answer's header MUST contain the generation start time, the prefill duration and volume (including the share of tokens served from the prefix cache and the speed computed over actually computed tokens), the generation duration and volume with its speed, and the total number of generated tokens.
+
+#### Scenario: Inbound message header
+- **WHEN** an inbound message is written to the session log
+- **THEN** its header contains the `-->` marker, the role, the message number, the time and the token count
+
+#### Scenario: Generated answer header
+- **WHEN** a generated answer is written to the session log
+- **THEN** its header contains the `<--` marker, the generation start time, the prefill duration and tokens, the generation duration and tokens with speed, and the total token count
+
+#### Scenario: Prefix cache accounting
+- **WHEN** part of the prompt was served from the prefix cache
+- **THEN** the answer header shows the cached token share and the prefill speed computed over actually computed tokens
+
+### Requirement: prompt.log is retired
+The system MUST stop writing prompt.log (the full repeated prompt of every request). The role of the inbound-message file is taken by the session dialog log.
+
+#### Scenario: prompt.log is not created
+- **WHEN** the server handles requests
+- **THEN** no new prompt.log is created or appended
+
+### Requirement: Separate generated-output log is retired
+The system MUST stop writing a separate generated-output file: generated text MUST go to the shared application log of the run folder.
+
+#### Scenario: Generated-output file is not created
+- **WHEN** the server handles requests
+- **THEN** no generated-output file is created and the generated text is visible in the application log
+
+### Requirement: Fallback logging without a session
+The system MUST log as before (into the shared run-folder files, without a session file) everything session detection does not apply to: requests without a message history (text completions, Ollama generate), logs outside request handling (startup, model loading, background events), requests with an empty history, and chat requests whose history could not be matched. Existing behavior MUST NOT change.
+
+#### Scenario: Undetermined session
+- **WHEN** a request could not be attributed to a session
+- **THEN** its logs go to the shared run-folder files as before sessions were introduced

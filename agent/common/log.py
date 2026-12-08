@@ -1,5 +1,6 @@
 """Logging configuration shared by the server entry points."""
 import logging
+import logging.handlers
 import os
 
 LOG_FORMAT_PREFIX = "%(asctime)s - %(threadName)s - %(name)s - %(levelname)s"
@@ -51,41 +52,23 @@ def logging_config(logs_dir: str):
                 "formatter": "simple",
                 "stream": "ext://sys.stdout",
             },
-            "file": {
+            "file_app": {
                 "class": "logging.handlers.RotatingFileHandler",
-                "level": "DEBUG",
-                "formatter": "detailed",
                 "filename": f"{logs_dir}/app.log",
                 "maxBytes": 10485760,  # 10MB
                 "backupCount": 5,
-                "encoding": "utf8"
-            },
-            "file_prompt": {
-                "class": "logging.handlers.RotatingFileHandler",
+                "encoding": "utf8",
                 "level": "DEBUG",
                 "formatter": "detailed",
-                "filename": f"{logs_dir}/prompt.log",
-                "maxBytes": 10485760,  # 10MB
-                "backupCount": 5,
-                "encoding": "utf8"
-            },
-            "file_generated": {
-                "class": "logging.handlers.RotatingFileHandler",
-                "level": "DEBUG",
-                "formatter": "detailed",
-                "filename": f"{logs_dir}/generated.log",
-                "maxBytes": 10485760,  # 10MB
-                "backupCount": 5,
-                "encoding": "utf8"
             },
             "file_http": {
                 "class": "logging.handlers.RotatingFileHandler",
-                "level": "DEBUG",
-                "formatter": "simple",
                 "filename": f"{logs_dir}/http.log",
                 "maxBytes": 10485760,  # 10MB
                 "backupCount": 5,
-                "encoding": "utf8"
+                "encoding": "utf8",
+                "level": "DEBUG",
+                "formatter": "simple",
             },
         },
         "filters": {
@@ -119,24 +102,17 @@ def logging_config(logs_dir: str):
                 "level": "INFO",
                 "propagate": True,
             },
-            "agent.inference.prompt": {
-                "level": "DEBUG",
-                "propagate": False,
-                "handlers": ["file_prompt"],
-            },
             "agent.inference.generated": {
                 "level": "DEBUG",
                 "propagate": True,
-                "handlers": ["file_generated"],
             },
             "client.tool_call.last.generated": {
                 "level": "DEBUG",
                 "propagate": True,
-                "handlers": ["file_generated"],
             }
         },
         "root": {
             "level": "DEBUG",
-            "handlers": ["console", "file"],
+            "handlers": ["console", "file_app"],
         },
     }

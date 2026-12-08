@@ -1,8 +1,5 @@
-
-pip install "git+https://github.com/huggingface/optimum-intel.git" torchvision Pillow --extra-index-url https://download.pytorch.org/whl/cpu
-pip install -U transformers==5.10.4
-pip install -U "openvino>=2026.4.1"
-pip install datasets
+pip install optimum-intel@git+https://github.com/huggingface/optimum-intel.git
+pip install -U "optimum-intel[openvino]" "nncf>=3.4.0"
 
 set MODEL_NAME=gemma-4-12b-it-qat-q4_0-unquantized
 set MODEL_DEVELOPER=google

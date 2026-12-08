@@ -72,9 +72,9 @@ class ContinuousBatchingController(BaseOVController):
             del pipe
 
     # Streaming loop over the CB pipeline; splitting it into helpers is a separate refactor.
-    def chunk_generator(self, prompt: str,  # pylint: disable=too-many-locals,too-many-branches,too-many-statements
+    def chunk_generator(self, prompt: str,  # pylint: disable=too-many-locals,too-many-branches,too-many-statements,unused-argument
                         generation_config: GenerationConfig, token_handler: TokenHandler,
-                        media: MediaInputs) -> Iterable[ChatCompletionChunk]:
+                        media: MediaInputs, stats: dict | None = None) -> Iterable[ChatCompletionChunk]:
         model_name = self.config.model_name or ""
 
         before_generate_mem = get_current_memory()

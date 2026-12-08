@@ -1,4 +1,4 @@
-"""Tests for DropClientResetFilter: suppression of harmless asyncio noise."""
+"""Tests for the logging config and the DropClientResetFilter."""
 import logging
 import tempfile
 import unittest
@@ -20,6 +20,12 @@ def make_reset_error(winerror=10054):
     error = ConnectionResetError(10054, "Удаленный хост принудительно разорвал существующее подключение")
     error.winerror = winerror  # not present on non-Windows builds; set for determinism
     return error
+
+
+def read(path: str) -> str:
+    """The whole text file."""
+    with open(path, encoding="utf8") as f:
+        return f.read()
 
 
 class DropClientResetFilterCase(unittest.TestCase):
@@ -75,6 +81,24 @@ class LoggingConfigCase(unittest.TestCase):
         self.assertEqual("INFO", uvicorn_config["level"])
         self.assertTrue(uvicorn_config["propagate"])
         self.assertNotIn("handlers", uvicorn_config)
+
+
+class LoggingFilesCase(unittest.TestCase):
+    """The logging config keeps the run-folder files and no per-session files."""
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()  # pylint: disable=consider-using-with
+
+    def test_prompt_log_is_gone_from_config(self):
+        """prompt.log and its logger are removed from the logging config."""
+        config = logging_config(self._tmp.name)
+        self.assertNotIn("file_prompt", config["handlers"])
+        self.assertNotIn("agent.inference.prompt", config["loggers"])
+
+    def test_generated_log_is_gone_from_config(self):
+        """Generated tokens go to app.log via the root logger, not to a separate file."""
+        config = logging_config(self._tmp.name)
+        self.assertNotIn("file_generated", config["handlers"])
+        self.assertNotIn("handlers", config["loggers"]["agent.inference.generated"])
 
 
 if __name__ == '__main__':

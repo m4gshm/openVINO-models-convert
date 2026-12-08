@@ -4,6 +4,7 @@ Deliberately forgiving about its own absence: a production dist (PyInstaller) ha
 mypy inside, and the check must never become the reason a server cannot start.
 """
 
+import importlib.util
 import logging
 import subprocess
 import sys
@@ -22,6 +23,10 @@ def typecheck(timeout_seconds: int = TYPECHECK_TIMEOUT_SECONDS) -> None:
     """
     if getattr(sys, "frozen", False):
         log.info("frozen executable: startup type check skipped")
+        return
+    if importlib.util.find_spec("mypy") is None:
+        # `python -m mypy` exits 1 with "No module named mypy" — indistinguishable from type errors.
+        log.warning("mypy is not installed: startup type check skipped (pip install mypy)")
         return
     repo_root = Path(__file__).resolve().parent.parent
     if not (repo_root / "pyproject.toml").is_file():

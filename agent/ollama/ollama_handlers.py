@@ -19,7 +19,8 @@ from agent.ollama.ollama_convert import aggregate_ollama_chat, aggregate_ollama_
     chat_chunk_to_ollama, chat_chunks_to_ollama, generate_chunk_to_ollama, now_iso, \
     ollama_chat_to_request, ollama_generate_to_request, tags_of_models
 from agent.openai.chat_completions_api import ChatCompletionRequest
-from agent.openai.engine_rest_common import ControllerConfig
+from agent.openai import session_registry
+from agent.openai.engine_rest_common import ControllerConfig, recorded_chunks
 from agent.openai.models_api import ModelsListResponse
 
 log = logging.getLogger(__name__)
@@ -90,7 +91,12 @@ class OllamaApi:
         if invalid is not None:
             lines = [self._line_of_chunk(invalid)]
         else:
+            resolved = session_registry.resolve(chat_request.messages)
+            if resolved:
+                session_registry.log_new_messages(resolved[0], chat_request.messages)
             chunks = await self.controller.chat_chunks(chat_request, request)
+            if resolved:
+                chunks = recorded_chunks(chunks, resolved[0])
             lines = chat_chunks_to_ollama(chunks, self.model_name, now_iso())
         if body.stream:
             return ndjson_stream(lines)

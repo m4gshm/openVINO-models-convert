@@ -1,4 +1,6 @@
-@REM transformers==5.7.0
+pip install optimum-intel@git+https://github.com/huggingface/optimum-intel.git
+pip install -U "optimum-intel[openvino]" "nncf>=3.4.0"
+
 set MODEL_NAME=Qwen3.6-35B-A3B-DFlash
 set MODEL_DEVELOPER=z-lab
 set MODEL_NAME_OUT=%MODEL_NAME%

@@ -1,4 +1,5 @@
 """VLM engine controller backed by openvino_genai VLMPipeline, with an LLM-pipe fallback."""
+import contextvars
 import logging
 import queue
 import threading
@@ -117,8 +118,8 @@ class VlmController(BaseOVController):
 
     # Streaming orchestration; splitting it into helpers is a separate refactor.
     def chunk_generator(self, prompt: str, generation_config: GenerationConfig,  # pylint: disable=too-many-statements
-                        token_handler: TokenHandler,
-                        media: MediaInputs) -> Generator[ChatCompletionChunk, None, None]:
+                        token_handler: TokenHandler, media: MediaInputs,
+                        stats: dict | None = None) -> Generator[ChatCompletionChunk, None, None]:
 
         response_id = str(uuid.uuid4())
 
@@ -159,6 +160,14 @@ class VlmController(BaseOVController):
                     inference_finish_reasons = None
 
                 if metrics:
+                    if stats is not None:
+                        # the prefill ground truth: how many prompt tokens were not prefilled
+                        # again because they were served from the prefix cache. The getter is
+                        # missing in openvino_genai <= 2026.4.x: fall back to the session's
+                        # previous prompt size (done by the caller when the key stays absent).
+                        cache_getter = getattr(metrics, "get_num_prefix_cache_hit_tokens", None)
+                        if cache_getter:
+                            stats["cached_tokens"] = cache_getter()
                     log_msg += (
                         f"num_input_tokens={metrics.get_num_input_tokens()}, "
                         # the prefix-caching ground truth: how many prompt tokens were not prefilled again
@@ -203,7 +212,8 @@ class VlmController(BaseOVController):
                 chunk_queue.put_nowait(None)
 
         try:
-            inference_task = self.executor.submit(run_inference)
+            # copy_context keeps the session log routing visible inside the inference thread
+            inference_task = self.executor.submit(lambda: contextvars.copy_context().run(run_inference))
             stop_inference = not self.wait_for_first_token(token_handler, start_stream_handling)
             while not stop_inference:
                 if token_handler.is_stop():

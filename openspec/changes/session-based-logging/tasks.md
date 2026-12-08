@@ -1,26 +1,30 @@
 # Tasks
 
-## 1. Реестр сессий и определение
+## 1. Session registry and detection
 
-- [ ] 1.1 Создать `agent/openai/session_registry.py`: канонизация message → отпечаток (роль + content/tool_calls/медиа), кумулятивные хеши префиксов, реестр сессий с `logged_count`, папкой (`sessions/<ts>_<id8>`), LRU-лимитом.
-- [ ] 1.2 Функция `match(messages) -> Session | None`: префиксное сопоставление по реестру; создание новой сессии при отсутствии совпадения; `None` для пустых историй.
-- [ ] 1.3 Тесты `session_registry_test.py`: продолжение диалога, новый диалог, расхождение (ветка = новая сессия), пустые messages, LRU-вытеснение.
+- [x] 1.1 Create `agent/openai/session_registry.py`: message canonicalization to a sha256 fingerprint (role + content/tool_calls/media), cumulative prefix hashes, session registry with `logged_count`, session name `<ts>_<id8>`, LRU limit (`MAX_SESSIONS = 50`).
+- [x] 1.2 `resolve(messages) -> tuple[Session, bool] | None`: prefix matching over the registry, a new session when nothing matches, `None` for empty histories.
+- [x] 1.3 Tests in `session_registry_test.py`: dialog continuation, new dialog, divergent history, empty messages, LRU eviction.
 
-## 2. Маршрутизация логов
+## 2. Log routing and dialog format
 
-- [ ] 2.1 `SessionDispatchHandler` + реестр per-session FileHandler'ов (`app.log`, `http.log`, `out.log`) в `agent/common/log.py`; `contextvar current_session`; без сессии — существующие файлы папки запуска.
-- [ ] 2.2 Обновить `logging_config`: подключить диспетчер для root/http/generated; удалить `file_prompt` и logger `agent.inference.prompt`.
-- [ ] 2.3 Убедиться, что `current_session` виден в worker-потоке инференса (ThreadPoolExecutor); при необходимости пробросить контекст.
-- [ ] 2.4 Тесты `log_test.py`: запись с активной сессией идёт в файлы папки сессии; без сессии — в файлы запуска; prompt.log не создаётся.
+- [x] 2.1 Keep `dictConfig` static: the session dialog is written by code (`log_new_messages`, `log_answer`), not by a logging handler. The per-session `app.log`/`http.log` copies were dropped as duplication — those stay in the run folder.
+- [x] 2.2 Update `logging_config`: remove `file_prompt` and the `agent.inference.prompt` logger; no separate generated-output file handler (generated text goes to `app.log`).
+- [x] 2.3 Dialog headers: `-->` inbound with message number, time and token count (plus `call_id` for tool messages); `<--` outbound with generation start time, prefill duration/tokens/cached/computed speed, generation duration/tokens/speed and the total token count.
+- [x] 2.4 Keep thinking (`[thinking]...[/thinking]`) and model tool calls (`[tool_calls]...[/tool_calls]`) in the dialog.
+- [x] 2.5 Tests in `log_test.py`: no prompt or generated files configured, filter wiring; `session_registry_test.py`: header shape, token counts, timings, estimated cache marker, tool calls.
 
-## 3. Интеграция в обработку запроса
+## 3. Request integration
 
-- [ ] 3.1 В `engine_rest_common` (точка входа chat-запроса): определить сессию, выставить `current_session` (try/finally сброс), логгировать решение (matched/new/fallback) в app-лог.
-- [ ] 3.2 dialog.log: после определения сессии дописать только новые сообщения (`logged_count`); после завершения инференса дописать сгенерированный ответ; для streaming — на финише стрима.
-- [ ] 3.3 Убрать оставшиеся вызовы старого prompt-логгера (grep по `agent.inference.prompt` / `prompt.log`).
-- [ ] 3.4 Тесты интеграции: два последовательных запроса одной сессии → одна папка, dialog.log содержит новые сообщения + ответ, повторная история не дублируется; неопределённая сессия → папка сессии не создаётся.
+- [x] 3.1 In `engine_rest_common.chat()` (the chat request entry point): resolve the session, log the decision (new/continued/undefined) to app.log.
+- [x] 3.2 Dialog writing: append only the new messages (`logged_count`) after resolution, then the generated answer once generation finishes (streaming: in the `finally` of `recorded_chunks`).
+- [x] 3.3 Capture timings, tokens and the cached prefix: `recorded_chunks` measures prefill/generation, reads `usage`, and estimates the cache hit when the pipeline reports no metric.
+- [x] 3.4 Remove the remaining calls of the old prompt logger (grep for `agent.inference.prompt` / `prompt.log`).
+- [x] 3.5 Integration tests: two consecutive requests of one session give one file whose dialog holds the new messages plus the answer without duplicating the history; an undetermined session creates no session file.
 
-## 4. Проверка
+## 4. Verification
 
-- [ ] 4.1 `task lint`, `task typecheck`, полный `task test`.
-- [ ] 4.2 Живой прогон с opencode: убедиться, что сессия определяется, папка `sessions/<ts>_<id>` создаётся, dialog.log восстанавливает диалог; fallback-случаи (curl без истории, /v1/completions) пишут как раньше.
+- [x] 4.1 `task lint`, `task typecheck`, full `task test`.
+- [x] 4.2 Live run with opencode: the session is detected, the `sessions/<ts>_<id>` file is created, the dialog reconstructs the conversation; fallback cases (curl without history, `/v1/completions`) log as before.
+- [x] 4.3 Live run confirms the answer header carries prefill/generation timings and the cached-token share.
+- [x] 4.4 Risk probe: history trimming, branching, concurrent same-session requests, eviction, interrupted generation; findings recorded in `design.md`.

@@ -24,7 +24,7 @@ The agent package already serves an OpenAI-compatible API (`/v1/chat/completions
 - **Server harness**: start the server as a **subprocess** (`sys.executable agent.py --model Qwen3.5-2B-int4-ov --port <free> --device CPU|GPU`) rather than in-process. Rationale: mirrors real deployment, keeps OpenVINO runtime out of the pytest process, stream redirection into a log file gives diagnosability. Alternative considered: in-process `init_sequential_engine` via threads — cheaper but entangles test process with OpenVINO init state.
 - **Readiness**: a session fixture (module scope) polls `GET /health` / `GET /v1/models` until 200 with a generous timeout (configurable via env, default 300 s since NPU/GPU compile is slow); on timeout, fail with the captured server log tail.
 
-  *Note on the user's mention of "requesting a template chat-prefill generation" (кеш chat-шаблона):* if the server exposes an explicit warm-up endpoint or readiness state, use it; otherwise readiness is the first successful `/v1/models` poll followed by sending the first chat request in a fixture so per-test timings measure only generation.
+  *Note on the user's mention of "requesting a template chat-prefill generation" (chat-template cache):* if the server exposes an explicit warm-up endpoint or readiness state, use it; otherwise readiness is the first successful `/v1/models` poll followed by sending the first chat request in a fixture so per-test timings measure only generation.
 - **Port**: pick a random free port with `socket.bind(("127.0.0.1", 0))` to avoid clashing with a dev server on 8888.
 
 - **Chat assertions**: request a deterministic factual answer (e.g. "What is 2+2?") with `temperature=0`, `max_tokens` bounded (e.g. 200) so `finish_reason` is `stop`.

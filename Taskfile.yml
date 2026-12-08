@@ -24,7 +24,7 @@ tasks:
     desc: Regenerate lock file
     cmds:
       - uv lock --upgrade
-      - uv sync
+      - uv sync --all-extras
 
   test:
     desc: Run tests

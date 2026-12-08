@@ -90,7 +90,7 @@ class FakeController(BaseOVController):
         self.generating = threading.Event()
         self.interrupted = threading.Event()
 
-    def chunk_generator(self, prompt, generation_config, token_handler, media):
+    def chunk_generator(self, prompt, generation_config, token_handler, media, stats=None):
         """Emit chunks until the request is interrupted or the test releases it."""
         while not token_handler.is_stop() and not self.release.is_set():
             self.generating.set()

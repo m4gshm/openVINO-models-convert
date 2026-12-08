@@ -14,6 +14,12 @@ def completed(returncode: int) -> subprocess.CompletedProcess:
 @patch("agent.typecheck.subprocess.run", return_value=completed(0))
 class TypecheckCase(unittest.TestCase):
     """Runs typecheck() with a patched subprocess.run."""
+    def setUp(self):
+        """Pretend mypy is installed so the gate reaches subprocess.run."""
+        patcher = patch("agent.typecheck.importlib.util.find_spec", return_value=object())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_clean_run_passes(self, run):
         """A clean mypy run neither aborts nor forces check mode."""
         typecheck()
@@ -42,6 +48,12 @@ class TypecheckCase(unittest.TestCase):
     def test_frozen_executable_does_not_spawn_mypy(self, run):
         """Frozen builds never spawn mypy."""
         with patch("agent.typecheck.sys.frozen", True, create=True):
+            typecheck()
+        self.assertEqual(0, run.call_count)
+
+    def test_absent_mypy_module_is_skipped(self, run):
+        """A venv without mypy skips the gate instead of failing it."""
+        with patch("agent.typecheck.importlib.util.find_spec", return_value=None):
             typecheck()
         self.assertEqual(0, run.call_count)
 
